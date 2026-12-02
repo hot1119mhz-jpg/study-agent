@@ -74,7 +74,7 @@
     <section id="screen-result" class="screen" hidden>
       <header class="topbar"><div class="brand">MISSION REPORT</div></header>
       <div class="panel result-panel">
-        <div id="resultScoreLabel" class="hud-label">SCORE</div>
+        <div class="hud-label">SCORE</div>
         <div id="resultScore" class="result-score"></div>
         <p id="resultComment" class="result-comment"></p>
       </div>
@@ -91,6 +91,15 @@
         <button id="btnParentBack" class="link-small" type="button">戻る</button>
       </header>
 
+      <div id="pChild" class="panel child-panel" hidden>
+        <div class="title-row">
+          <h2 class="section-title">子どもの進捗</h2>
+          <button id="btnChildRefresh" class="link-small" type="button">更新</button>
+        </div>
+        <p id="pChildStatus" class="small-note"></p>
+        <div id="pChildBody"></div>
+      </div>
+
       <div class="panel">
         <h2 class="section-title">問題データ</h2>
         <div id="pQuestions"></div>
@@ -98,17 +107,17 @@
       </div>
 
       <div class="panel">
-        <h2 class="section-title">直近7日の学習</h2>
+        <h2 id="pWeekTitle" class="section-title">直近7日の学習</h2>
         <div id="pWeek" class="week"></div>
       </div>
 
       <div class="panel">
-        <h2 class="section-title">単元別の成績</h2>
+        <h2 id="pUnitsTitle" class="section-title">単元別の成績</h2>
         <div id="pUnits"></div>
       </div>
 
       <div class="panel">
-        <h2 class="section-title">苦手な問題 上位10件</h2>
+        <h2 id="pWeakTitle" class="section-title">苦手な問題 上位10件</h2>
         <div id="pWeak"></div>
       </div>
 
@@ -121,6 +130,24 @@
           <input id="fileRestore" type="file" accept="application/json,.json" hidden>
         </div>
         <p id="pDataNote" class="small-note"></p>
+      </div>
+
+      <div class="panel">
+        <h2 class="section-title">記録の共有</h2>
+        <p class="small-note">子どもの端末の記録を、Google スプレッドシート経由で保護者の端末に表示します。設定方法は sync/SETUP.md を見てください。</p>
+        <div class="radio-col">
+          <label class="toggle"><input id="syncRole_off" name="syncRole" type="radio"><span>共有しない</span></label>
+          <label class="toggle"><input id="syncRole_child" name="syncRole" type="radio"><span>この端末は子ども用（記録を送る）</span></label>
+          <label class="toggle"><input id="syncRole_parent" name="syncRole" type="radio"><span>この端末は保護者用（記録を見る）</span></label>
+        </div>
+        <label class="field">共有用 URL（Apps Script のウェブアプリ URL）
+          <input id="inpSyncUrl" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
+        </label>
+        <div class="btn-row">
+          <button id="btnSyncSave" class="btn" type="button">保存</button>
+          <button id="btnSyncNow" class="btn" type="button" hidden>今すぐ送信</button>
+        </div>
+        <p id="pSyncStatus" class="small-note"></p>
       </div>
 
       <div class="panel">

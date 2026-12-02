@@ -150,7 +150,18 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 
 .toggle { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; }
 .toggle input { width: 24px; height: 24px; margin-top: 2px; accent-color: var(--cyan); flex: none; }
-.field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; color: var(--muted); }
+.field { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; color: var(--muted); }
+.field input[type="url"] { font-size: 15px; min-width: 0; width: 100%; box-sizing: border-box; }
+.radio-col { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+.title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.title-row .section-title { margin: 0; }
+.child-panel { border-color: var(--cyan); }
+.child-panel .stats { margin-top: 10px; }
+.child-today { font-weight: 700; margin-top: 8px; }
+.child-today.done { color: var(--ok); }
+.child-today.some { color: var(--cyan); }
+.child-today.none { color: var(--warn); }
+.sub-title { font-size: 15px; margin: 18px 0 6px; color: var(--muted); }
 .field input {
   font-size: 17px; min-height: 48px; padding: 8px 12px; color: var(--text);
   background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; font-family: inherit;

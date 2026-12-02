@@ -5,7 +5,7 @@
   // ---------------------------------------------------------------------------
   // Constants
   // ---------------------------------------------------------------------------
-  var APP_VERSION = '0.4.4';
+  var APP_VERSION = '0.5.0';
   var MASTER_BOX = 2;                   // 箱2以上＝日をあけて2回続けて正解＝「習得」
   var MAX_RECHECK = 2;                  // 0.4: 同日再確認は1ミッション最大2問（空き枠があるときだけ）
   var EXTRA_NEW_PER_DAY = 5;            // 追加セットで先取りできる新規問題の数
@@ -28,6 +28,12 @@
   var KEY_REAL = 'sa_data_v1';          // 本番の学習記録
   var KEY_TEST = 'sa_data_test_v1';     // テストモード用のコピー
   var KEY_TESTCFG = 'sa_testcfg_v1';    // テストモード設定 {enabled, date}
+  // 0.5: 記録の共有（Google Apps Script 経由）。学習記録とは別のキーに置き、バックアップには含めない
+  var KEY_SYNC_CFG = 'sa_sync_cfg_v1';      // {role: 'off'|'child'|'parent', url}
+  var KEY_SYNC_STATE = 'sa_sync_state_v1';  // 子ども用：{acked, reset, lastOk, lastErr}
+  var KEY_CHILD_CACHE = 'sa_child_cache_v1';// 保護者用：最後に受け取った子どもの記録
+  var SYNC_BATCH = 500;                     // 1回の送信で送る履歴の最大件数
+  var SYNC_DEBOUNCE_MS = 1500;
   var INTERVALS = [1, 3, 7, 14, 30];    // 箱0〜4 の次回出題までの日数
   var MAX_Q = 10;
   var MAX_NEW_PER_DAY = 5;
@@ -168,6 +174,7 @@
     if (!safeSet(activeKey(), JSON.stringify(data))) {
       addNotice('学習記録を保存できませんでした（容量不足またはプライベートブラウズの可能性）。保護者画面からバックアップを書き出してください。');
     }
+    scheduleSync(SYNC_DEBOUNCE_MS);   // 0.5: 子ども用の端末なら、少し待ってまとめて送る
   }
 
   // ---------------------------------------------------------------------------
@@ -180,6 +187,9 @@
   var QWARN = [];
   var qLoadError = null;
   var mission = null;
+  var syncCfg = loadSyncCfg();
+  var syncState = loadSyncState();
+  var childView = loadChildCache();   // 保護者用：{data, meta, fetchedAt}
 
   function today() { return testCfg.enabled && testCfg.date ? testCfg.date : localDay(new Date()); }
   function getDay(day) { return data.days[day] || { newCount: 0, answered: 0, missionDone: false }; }
@@ -252,7 +262,6 @@
    */
   function buildMission(mode) {
     var day = today();
-    if (mode === 'one') return buildOne(day);
     var items = [];
     var used = {};
     function push(q, kind) { if (items.length < MAX_Q && !used[q.id]) { used[q.id] = true; items.push({ q: q, kind: kind }); } }
@@ -269,30 +278,6 @@
         .forEach(function (q) { push(q, 'practice'); });
     }
     return items;
-  }
-
-  /**
-   * 0.4.4: 「1問だけ」。次の順で最初に見つかった1問だけを出す（同じ順位の中は dueList と同じ期限の古い順）。
-   *   1. 期限が来た復習で、前回不正解
-   *   2. 期限が来た復習で、前回正解
-   *   3. 新しい問題（1日の新規枠の範囲内）
-   *   4. 期限前で前回正解の問題を「練習」として（箱・次回日は動かさない）
-   */
-  function buildOne(day) {
-    var due = dueList(day);
-    function lastOk(q) { return data.progress[q.id].lastCorrect === true; }
-    var pick = due.filter(function (q) { return !lastOk(q); })[0];
-    if (pick) return [{ q: pick, kind: 'review' }];
-    pick = due.filter(lastOk)[0];
-    if (pick) return [{ q: pick, kind: 'review' }];
-    if (newLeftToday(day) > 0) {
-      pick = unseenList()[0];
-      if (pick) return [{ q: pick, kind: 'new' }];
-    }
-    pick = pool().filter(function (q) { var p = data.progress[q.id]; return p && p.lastCorrect === true && p.due > day; })
-      .sort(function (a, b) { var pa = data.progress[a.id], pb = data.progress[b.id]; return pa.due < pb.due ? -1 : pa.due > pb.due ? 1 : 0; })[0];
-    if (pick) return [{ q: pick, kind: 'practice' }];
-    return [];
   }
 
   /** 1問の回答を記録し、ライトナーの箱と次回出題日を更新する */
@@ -336,8 +321,7 @@
     updateBest();
     d.answered++;
     data.log.push({ ts: new Date().toISOString(), day: day, id: q.id, unit: q.unit, correct: correct,
-      ms: Math.round(ms), chosen: chosen,
-      mode: mode === 'one' ? 'one' : item.kind === 'practice' ? 'practice' : mode === 'extra' ? 'extra' : item.kind });
+      ms: Math.round(ms), chosen: chosen, mode: item.kind === 'practice' ? 'practice' : mode === 'extra' ? 'extra' : item.kind });
     save();
     return correct;
   }
@@ -437,8 +421,11 @@
     if (mission) mission.hidden += dt;
     if (!mission && currentScreen === 'home') renderHome();   // 日付が変わっていれば更新
   }
-  document.addEventListener('visibilitychange', function () { if (document.hidden) onHide(); else onShow(); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { onHide(); pushSync(true); } else { onShow(); scheduleSync(0); }
+  });
   window.addEventListener('pagehide', onHide);
+  window.addEventListener('online', function () { scheduleSync(0); });
   window.addEventListener('pageshow', onShow);
 
   function missionElapsed() { return mission ? performance.now() - mission.startAt - mission.hidden : 0; }
@@ -503,16 +490,6 @@
       return;
     }
 
-    // 0.4.4: 「1問だけ」をいちばん上に置く（出せる問題があるときだけ）
-    if (buildMission('one').length) {
-      var b1 = el('button', 'btn btn-primary', '1問だけ');
-      b1.type = 'button';
-      b1.id = 'btnOne';
-      b1.addEventListener('click', function () { startMission('one'); });
-      main.appendChild(b1);
-      main.appendChild(el('p', 'status-msg', '1問で終わってOK。'));
-    }
-
     if (isTodayDone()) {
       main.appendChild(el('p', 'status-done', '本日のミッション完了'));
       main.appendChild(el('p', 'status-msg', 'おつかれさま。続きはまた明日。'));
@@ -532,9 +509,8 @@
       main.appendChild(el('p', 'status-msg', '今日出題する問題はありません。'));
       return;
     }
-    var b = el('button', 'btn', '今日のミッション開始（' + items.length + '問）');
+    var b = el('button', 'btn btn-primary', '今日のミッション開始（' + items.length + '問）');
     b.type = 'button';
-    b.id = 'btnMission';
     b.addEventListener('click', function () { startMission('normal'); });
     main.appendChild(b);
     main.appendChild(el('p', 'status-msg', '目安は10分。時間になったら、その問題で終わります。'));
@@ -674,7 +650,7 @@
    * 同じ point の別の問題を2問あと以降に1問だけ入れる。1ミッション最大 MAX_RECHECK 問。
    */
   function queueRecheck(q) {
-    if (!q.point || !mission || mission.mode === 'one') return null;   // 0.4.4: 1問モードでは入れない
+    if (!q.point || !mission) return null;
     if (mission.rechecks >= MAX_RECHECK || mission.items.length >= MAX_Q) return null;
     var used = {};
     mission.items.forEach(function (it) { used[it.q.id] = true; });
@@ -732,7 +708,7 @@
       $('feedbackTime').hidden = false;
     }
     var last = timeUp || mission.idx + 1 >= mission.items.length;
-    $('btnNext').textContent = mission.mode === 'one' ? '完了' : last ? '結果を見る' : '次の問題へ';
+    $('btnNext').textContent = last ? '結果を見る' : '次の問題へ';
     $('btnNext').hidden = false;
     $('progressBar').style.width = ((mission.idx + 1) / mission.items.length * 100) + '%';
     // 0.2.2: 小さい画面や長い解説でも「次へ」が画面外に隠れないようにする
@@ -787,13 +763,9 @@
     var n = m.results.length;
     var c = m.results.filter(function (r) { return r.correct; }).length;
     $('resultScore').textContent = c + ' / ' + n;
-    // 0.4.4: 1問モードでは点数を出さない（結果画面は使い回すので、他のモードでは毎回表示に戻す）
-    $('resultScore').hidden = m.mode === 'one';
-    $('resultScoreLabel').hidden = m.mode === 'one';
     var comment = commentFor(c, n);
     if (m.results.some(function (r) { return r.kind === 'recheck'; })) comment += '（「もう一度確認」の問題を含む）';
     if (m.timeUp) comment = '10分たったので今日はここまで。' + comment;
-    if (m.mode === 'one') comment = '1問クリア。今日はここまででOK。';   // 0.4.4: 点数より「終えたこと」を伝える
     $('resultComment').textContent = comment;
 
     // 0.3: 成長と実績
@@ -851,9 +823,37 @@
     wl.innerHTML = '';
     QWARN.forEach(function (w) { wl.appendChild(el('li', '', w)); });
 
+    // 0.5: 記録の共有
+    renderChild();
+    renderSyncSettings();
+    var own = syncCfg.role === 'parent' ? '（この端末）' : '';
+    $('pWeekTitle').textContent = '直近7日の学習' + own;
+    $('pUnitsTitle').textContent = '単元別の成績' + own;
+    $('pWeakTitle').textContent = '苦手な問題 上位10件' + own;
+
     // 直近7日
     var week = $('pWeek');
     week.innerHTML = '';
+    buildWeek(week, false);
+    $('pUnits').innerHTML = '';
+    buildUnits($('pUnits'));
+    var wk = $('pWeak');
+    wk.innerHTML = '';
+    buildWeak(wk);
+
+    $('chkUnverified').checked = data.settings.allowUnverified;
+    $('pTestOff').hidden = testCfg.enabled;
+    $('pTestOn').hidden = !testCfg.enabled;
+    if (testCfg.enabled) $('inpTestDate').value = testCfg.date;
+    $('btnRestore').disabled = testCfg.enabled;
+    $('pDataNote').textContent = testCfg.enabled
+      ? 'テストモード中です。書き出しはテスト用データになります。読み込みはテスト終了後に行ってください。'
+      : '記録は学習履歴 ' + data.log.length + '件。週に1回はJSONバックアップを書き出してください。';
+    $('pVersion').textContent = 'STUDY AGENT Ver.' + APP_VERSION;
+  }
+
+  /** 直近7日の表（counts=true なら回答数と正答率も出す）。現在の data で描く */
+  function buildWeek(week, counts) {
     var t = today();
     for (var i = 6; i >= 0; i--) {
       var d = addDays(t, -i);
@@ -861,10 +861,17 @@
       var cell = el('div');
       cell.appendChild(el('div', 'd', dayLabel(d).replace(/^\d+\//, '')));
       cell.appendChild(el('div', 'm ' + (r.missionDone ? 'done' : r.answered ? 'some' : ''), r.missionDone ? '✓' : r.answered ? '・' : '－'));
+      if (counts) {
+        var rows = data.log.filter(function (x) { return x.day === d && x.mode !== 'recheck'; });
+        var c = rows.filter(function (x) { return x.correct; }).length;
+        cell.appendChild(el('div', 'd', rows.length ? rows.length + '問' : ''));
+        cell.appendChild(el('div', 'd', rows.length ? Math.round(c / rows.length * 100) + '%' : ''));
+      }
       week.appendChild(cell);
     }
+  }
 
-    // 単元別
+  function buildUnits(container) {
     var units = {};
     var order = [];
     QUESTIONS.forEach(function (q) { if (!units[q.unit]) { units[q.unit] = { n: 0, c: 0 }; order.push(q.unit); } });
@@ -885,14 +892,12 @@
       tr.appendChild(el('td', 'num', units[u].n ? Math.round(units[u].c / units[u].n * 100) + '%' : '－'));
       tbl.appendChild(tr);
     });
-    $('pUnits').innerHTML = '';
-    $('pUnits').appendChild(tbl);
+    container.appendChild(tbl);
+  }
 
-    // 苦手上位10
+  function buildWeak(wk) {
     var weakIds = Object.keys(data.progress).filter(function (id) { return data.progress[id].wrong > 0; })
       .map(function (id) { return { id: id }; }).sort(weakSort).slice(0, 10);
-    var wk = $('pWeak');
-    wk.innerHTML = '';
     if (!weakIds.length) wk.appendChild(el('p', 'small-note', 'まだ間違えた問題はありません。'));
     weakIds.forEach(function (w) {
       var p = data.progress[w.id], q = QMAP[w.id];
@@ -901,16 +906,6 @@
       row.appendChild(el('div', 'weak-meta', w.id + '・' + (q ? q.unit : '') + '・正解' + p.correct + '／不正解' + p.wrong + '・箱' + p.box + '・次回 ' + p.due));
       wk.appendChild(row);
     });
-
-    $('chkUnverified').checked = data.settings.allowUnverified;
-    $('pTestOff').hidden = testCfg.enabled;
-    $('pTestOn').hidden = !testCfg.enabled;
-    if (testCfg.enabled) $('inpTestDate').value = testCfg.date;
-    $('btnRestore').disabled = testCfg.enabled;
-    $('pDataNote').textContent = testCfg.enabled
-      ? 'テストモード中です。書き出しはテスト用データになります。読み込みはテスト終了後に行ってください。'
-      : '記録は学習履歴 ' + data.log.length + '件。週に1回はJSONバックアップを書き出してください。';
-    $('pVersion').textContent = 'STUDY AGENT Ver.' + APP_VERSION;
   }
 
   // ---------------------------------------------------------------------------
@@ -925,7 +920,7 @@
     if (isNaN(d)) return iso;
     return localDay(d) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
   }
-  var MODE_LABEL = { review: '復習', 'new': '新規', extra: '追加セット', practice: '練習', recheck: '同日確認', one: '1問' };
+  var MODE_LABEL = { review: '復習', 'new': '新規', extra: '追加セット', practice: '練習', recheck: '同日確認' };
   function buildCsv() {
     var rows = [['日時', '学習日', '問題ID', '単元', '正誤', '回答時間(秒)', '選んだ答え', '正解', '種類']];
     data.log.forEach(function (r) {
@@ -979,11 +974,234 @@
       if (!confirm('バックアップ（学習履歴 ' + v.data.log.length + '件）で現在の記録（' + data.log.length + '件）を上書きします。よろしいですか？')) return;
       safeSet('sa_pre_import_' + Date.now(), JSON.stringify(data));   // 念のため上書き前を退避
       data = v.data;
+      syncState.acked = 0; syncState.reset = true; saveSyncState();   // 0.5: 共有先の履歴も置き換える
       updateBest();   // 0.4.1 (M1)
       save();
       toast('バックアップを読み込みました');
       renderParent();
     }).catch(function () { alert('ファイルを読み込めませんでした。'); });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sync (0.5): 子どもの端末 → Google Apps Script → 保護者の端末
+  //   子ども用：回答を保存するたびに、未送信の履歴と最新状態を送る（画面には何も出さない）
+  //   保護者用：保護者画面を開いたときに受け取り、「子どもの進捗」に表示する
+  //   テストモード中は送らない
+  // ---------------------------------------------------------------------------
+  function syncUrlOk(u) {
+    return typeof u === 'string' && /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9.-]+|macros)\/s\/[A-Za-z0-9_-]+\/exec$/.test(u);
+  }
+  function loadSyncCfg() {
+    try {
+      var c = JSON.parse(safeGet(KEY_SYNC_CFG) || 'null');
+      if (c && (c.role === 'child' || c.role === 'parent') && syncUrlOk(c.url)) return { role: c.role, url: c.url };
+    } catch (e) { /* fall through */ }
+    return { role: 'off', url: '' };
+  }
+  function loadSyncState() {
+    try {
+      var s = JSON.parse(safeGet(KEY_SYNC_STATE) || 'null');
+      if (s && isInt(s.acked, 0, 1e9)) return { acked: s.acked, reset: s.reset === true, lastOk: s.lastOk || null, lastErr: s.lastErr || null };
+    } catch (e) { /* fall through */ }
+    return { acked: 0, reset: true, lastOk: null, lastErr: null };
+  }
+  function saveSyncState() { safeSet(KEY_SYNC_STATE, JSON.stringify(syncState)); }
+  function loadChildCache() {
+    try {
+      var c = JSON.parse(safeGet(KEY_CHILD_CACHE) || 'null');
+      if (c && c.data) { var v = validateData(c.data); if (v.ok) return { data: v.data, meta: c.meta || {}, fetchedAt: c.fetchedAt || null }; }
+    } catch (e) { /* fall through */ }
+    return null;
+  }
+
+  function syncActive() { return syncCfg.role === 'child' && syncUrlOk(syncCfg.url) && !testCfg.enabled; }
+  var syncTimer = null, syncBusy = false, syncAgain = false;
+  function scheduleSync(delay) {
+    if (!syncActive()) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(function () { pushSync(false); }, delay || 0);
+  }
+
+  /** 未送信の履歴（最大 SYNC_BATCH 件）と最新状態を送る。keepalive はアプリを閉じる直前用 */
+  function pushSync(keepalive) {
+    if (!syncActive()) return;
+    if (syncBusy) { syncAgain = true; return; }
+    if (navigator.onLine === false) return;
+    clearTimeout(syncTimer);
+    if (syncState.acked > data.log.length) { syncState.acked = 0; syncState.reset = true; }
+    var from = syncState.acked;
+    var rows = data.log.slice(from, from + SYNC_BATCH);
+    var reset = syncState.reset && from === 0;
+    if (!rows.length && !reset && keepalive) return;   // 閉じる直前で送るものがなければ何もしない
+    var body = JSON.stringify({ app: 'STUDY AGENT', v: 1, appVersion: APP_VERSION, sentAt: new Date().toISOString(), reset: reset,
+      log: rows, state: { progress: data.progress, days: data.days, badges: data.badges, best: data.best, settings: data.settings } });
+    var more = false;
+    syncBusy = true;
+    fetch(syncCfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body,
+      keepalive: !!keepalive && body.length < 60000 })
+      .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+      .then(function (r) {
+        if (!r || r.ok !== true) throw new Error(r && r.error ? r.error : '応答が不正です');
+        syncState.acked = from + rows.length;
+        if (reset) syncState.reset = false;
+        syncState.lastOk = new Date().toISOString();
+        syncState.lastErr = null;
+        more = syncState.acked < data.log.length;
+      })
+      .catch(function (e) {
+        syncState.lastErr = String(e && e.message || e);
+      })
+      .then(function () {
+        saveSyncState();
+        syncBusy = false;
+        if (more) scheduleSync(0);
+        else if (syncAgain) { syncAgain = false; scheduleSync(SYNC_DEBOUNCE_MS); }
+        if (currentScreen === 'parent') renderSyncSettings();
+      });
+  }
+
+  /** 保護者用：共有先から子どもの記録を受け取る */
+  var childLoading = false, childErr = null;
+  function fetchChild() {
+    if (syncCfg.role !== 'parent' || !syncUrlOk(syncCfg.url) || childLoading) return;
+    childLoading = true; childErr = null;
+    renderChild();
+    fetch(syncCfg.url + '?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+      .then(function (r) {
+        if (!r || r.ok !== true) throw new Error(r && r.error ? r.error : '応答が不正です');
+        if (!r.meta || !r.meta.state) throw new Error('まだ子どもの端末から記録が届いていません');
+        var st = r.meta.state;
+        var v = validateData({ schema: SCHEMA, progress: st.progress, days: st.days, badges: st.badges, best: st.best,
+          settings: st.settings, log: r.log });
+        if (!v.ok) throw new Error('記録の形式が不正です（' + v.errors[0] + '）');
+        childView = { data: v.data, meta: { receivedAt: r.meta.receivedAt || null, appVersion: r.meta.appVersion || '' },
+          fetchedAt: new Date().toISOString() };
+        if (!safeSet(KEY_CHILD_CACHE, JSON.stringify(childView))) safeRemove(KEY_CHILD_CACHE);
+      })
+      .catch(function (e) { childErr = String(e && e.message || e); })
+      .then(function () { childLoading = false; if (currentScreen === 'parent') renderChild(); });
+  }
+
+  /** 一時的に別のデータ（子どもの記録）で集計関数を使う */
+  function withData(d, fn) {
+    var saved = data;
+    data = d;
+    try { return fn(); } finally { data = saved; }
+  }
+
+  function fmtShort(iso) {
+    var d = new Date(iso);
+    if (!iso || isNaN(d)) return '－';
+    return dayLabel(localDay(d)) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  function renderChild() {
+    var box = $('pChild');
+    box.hidden = syncCfg.role !== 'parent';
+    if (box.hidden) return;
+    var body = $('pChildBody');
+    body.innerHTML = '';
+    var st = $('pChildStatus');
+    st.textContent = childLoading ? '読み込み中…'
+      : childErr ? '更新できませんでした：' + childErr + (childView ? '（前回受け取った記録を表示しています）' : '')
+      : childView ? '最終受信 ' + fmtShort(childView.meta.receivedAt) + '・この画面の更新 ' + fmtShort(childView.fetchedAt) : '';
+    if (!childView) {
+      if (!childLoading && !childErr) body.appendChild(el('p', 'small-note', '「更新」を押すと、子どもの端末から届いた記録を表示します。'));
+      return;
+    }
+    withData(childView.data, function () {
+      var t = today(), r = getDay(t);
+      var rows = data.log.filter(function (x) { return x.day === t && x.mode !== 'recheck'; });
+      var c = rows.filter(function (x) { return x.correct; }).length;
+      var ms = data.log.filter(function (x) { return x.day === t; }).reduce(function (s, x) { return s + x.ms; }, 0);
+      var last = data.log.length ? data.log[data.log.length - 1].ts : null;
+
+      body.appendChild(el('div', 'child-today ' + (r.missionDone ? 'done' : rows.length ? 'some' : 'none'),
+        '今日（' + dayLabel(t) + '）：' + (r.missionDone ? '通常ミッション完了 ✓' : rows.length ? '取り組み中（未完了）' : 'まだ取り組んでいません')));
+      var grid = el('div', 'stats');
+      function stat(num, label) { var s = el('div', 'stat'); s.appendChild(el('div', 'stat-num', num)); s.appendChild(el('div', 'stat-label', label)); grid.appendChild(s); }
+      stat(String(rows.length), '今日の回答');
+      stat(rows.length ? Math.round(c / rows.length * 100) + '%' : '－', '正答率');
+      stat(String(Math.round(ms / 60000)), '学習（分）');
+      body.appendChild(grid);
+      var grid2 = el('div', 'stats');
+      grid = grid2;
+      stat(String(streak()), '連続日数');
+      stat(masteredCount() + '/' + pool().length, '習得');
+      var tw = weekStats(weekStart(t), t);
+      stat(tw.dayCount + '日', '今週の学習');
+      body.appendChild(grid2);
+      body.appendChild(el('p', 'small-note', 'ランク：' + rankInfo(rankCount()).name + '・最後に解いた時刻 ' + fmtShort(last)));
+
+      // 今日まちがえた問題
+      var wrong = rows.filter(function (x) { return !x.correct; });
+      body.appendChild(el('h3', 'sub-title', wrong.length ? '今日まちがえた問題（' + wrong.length + '）' : '今日まちがえた問題はありません'));
+      wrong.forEach(function (x) {
+        var q = QMAP[x.id];
+        var row = el('div', 'weak-item');
+        row.appendChild(el('div', '', q ? q.question : x.id));
+        row.appendChild(el('div', 'weak-meta', (q ? q.unit + '・選んだ答え：' + (x.chosen !== null ? q.choices[x.chosen] : '－') + '・正解：' + q.choices[q.answer] : x.unit)));
+        body.appendChild(row);
+      });
+
+      body.appendChild(el('h3', 'sub-title', '直近7日'));
+      var wk = el('div', 'week');
+      buildWeek(wk, true);
+      body.appendChild(wk);
+
+      body.appendChild(el('h3', 'sub-title', '単元別の成績'));
+      var un = el('div');
+      buildUnits(un);
+      body.appendChild(un);
+
+      body.appendChild(el('h3', 'sub-title', '苦手な問題 上位10件'));
+      var wkk = el('div');
+      buildWeak(wkk);
+      body.appendChild(wkk);
+    });
+  }
+
+  function renderSyncSettings() {
+    ['off', 'child', 'parent'].forEach(function (r) { $('syncRole_' + r).checked = syncCfg.role === r; });
+    $('inpSyncUrl').value = syncCfg.url;
+    var s = $('pSyncStatus');
+    if (syncCfg.role === 'child') {
+      var pending = Math.max(0, data.log.length - Math.min(syncState.acked, data.log.length));
+      s.textContent = testCfg.enabled ? 'テストモード中は送信しません。'
+        : '送信済み ' + Math.min(syncState.acked, data.log.length) + '件・未送信 ' + pending + '件・最終送信 ' + fmtShort(syncState.lastOk) +
+          (syncState.lastErr ? '（前回の送信に失敗：' + syncState.lastErr + '）' : '');
+    } else if (syncCfg.role === 'parent') {
+      s.textContent = 'この端末は保護者用です。上の「子どもの進捗」で記録を確認できます。';
+    } else {
+      s.textContent = '共有していません。';
+    }
+    $('btnSyncNow').hidden = syncCfg.role !== 'child';
+    $('btnSyncNow').disabled = !syncActive();
+  }
+
+  function saveSyncSettings() {
+    var role = $('syncRole_child').checked ? 'child' : $('syncRole_parent').checked ? 'parent' : 'off';
+    var url = String($('inpSyncUrl').value || '').trim();
+    if (role !== 'off' && !syncUrlOk(url)) {
+      alert('URL の形式が違います。Apps Script の「ウェブアプリ」の URL（https://script.google.com/macros/s/…/exec）を貼り付けてください。');
+      return;
+    }
+    if (role === 'child' && syncCfg.role !== 'child' &&
+        !confirm('この端末の学習記録を、入力した URL（Google スプレッドシート）に送るようにします。よろしいですか？')) return;
+    var changed = role !== syncCfg.role || url !== syncCfg.url;
+    syncCfg = role === 'off' ? { role: 'off', url: '' } : { role: role, url: url };
+    safeSet(KEY_SYNC_CFG, JSON.stringify(syncCfg));
+    if (changed) {
+      // 送り先・役割が変わったら全件を送り直す（受け取り側は重複を除く）
+      syncState = { acked: 0, reset: true, lastOk: null, lastErr: null };
+      saveSyncState();
+      if (role !== 'parent') { childView = null; childErr = null; safeRemove(KEY_CHILD_CACHE); }
+    }
+    toast('共有の設定を保存しました');
+    renderParent();
+    if (role === 'child') scheduleSync(0);
+    if (role === 'parent') fetchChild();
   }
 
   // ---------------------------------------------------------------------------
@@ -1016,7 +1234,10 @@
   // ---------------------------------------------------------------------------
   // Wire up
   // ---------------------------------------------------------------------------
-  $('btnParent').addEventListener('click', function () { renderParent(); showScreen('parent'); });
+  $('btnParent').addEventListener('click', function () { renderParent(); showScreen('parent'); fetchChild(); });
+  $('btnChildRefresh').addEventListener('click', fetchChild);
+  $('btnSyncSave').addEventListener('click', saveSyncSettings);
+  $('btnSyncNow').addEventListener('click', function () { pushSync(false); toast('送信しています…'); });
   $('btnParentBack').addEventListener('click', function () { showScreen('home'); renderHome(); });
   $('btnNext').addEventListener('click', next);
   $('btnQuit').addEventListener('click', quit);
@@ -1041,7 +1262,7 @@
   }
 
   renderNotice();
-  loadQuestions().then(function () { renderHome(); });
+  loadQuestions().then(function () { renderHome(); scheduleSync(0); });
 
   // テスト・デバッグ用（UIからは使わない）
   window.__SA = {
