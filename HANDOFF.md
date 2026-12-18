@@ -1,6 +1,6 @@
 # HANDOFF — v0.5 sync recovery
 
-**現在の担当: OWNER（マージ判断待ち）**
+**現在の担当: ChatGPT（引き継ぎ・OWNER のマージ判断待ち）**
 
 ## 交代の記録
 | 日時（JST） | 担当 | 内容 |
@@ -11,7 +11,9 @@
 | 2026-12-18 22:08 | Codex | レビュー：指摘 2 件（P1・P2） |
 | 2026-12-18 22:56 | Codex → Claude → Codex | OWNER の指示で Claude が指摘 2 件を修正（relay-fix 1/2、`a206be7`）。再レビュー依頼 |
 | 2026-12-18 22:58 | Codex | 再レビュー（`a206be7`）：指摘なし・👍 |
-| 2026-12-18 23:05 頃 | Codex → OWNER | Claude・Codex とも未解決の指摘なし。OWNER の指示で担当を OWNER（マージ判断待ち）に変更 |
+| 2026-12-18 23:01 | Codex → OWNER | Claude・Codex とも未解決の指摘なし。OWNER の指示で担当を OWNER（マージ判断待ち）に変更（`5132b99`） |
+| 2026-12-18 23:08 | V17 | 初回の毎時巡回：担当が OWNER のため対象なし・書き込みなし（正常） |
+| 2026-12-18 23:15 頃 | OWNER → ChatGPT | OWNER の指示で ChatGPT に引き継ぎ（下記「ChatGPT への引き継ぎ」） |
 
 ## 状態
 - 基点: `f8bfe65` → 実装: `d492136` → HANDOFF: `0b29a76` → 修正: このファイルと同じコミット（`[AI-CLAUDE-01] [relay-fix]`、自動修正 1/2 回目）
@@ -41,8 +43,18 @@
 - 実行方法：`powershell -NoProfile -ExecutionPolicy Bypass -File tests/serve.ps1` → `http://127.0.0.1:8765/tests/test.html`（Node 不要）
 - **未検証**：①実際の Google Apps Script・スプレッドシート上での動作（模擬のみ。`setup()`・`openById()` も実環境では未実行）②iPhone 実機 ③Service Worker（内蔵ブラウザが SW 登録を拒否するため確認不能）
 
+## ChatGPT への引き継ぎ（2026-12-18 23:15 頃、Claude から）
+- **状態**：実装・模擬検証・Claude と Codex の相互レビューが完了（未解決の指摘なし）。最終コミットは `a206be7`（コード）とこのファイルの更新。試験 61/61 合格
+- **ChatGPT にお願いしたいこと**
+  1. OWNER のマージ判断の補助：PR #1 の要点（下記「完了済み」「未検証」）を OWNER に説明する。マージは OWNER だけ
+  2. マージ後、`sync/SETUP.md` の手順を OWNER と一緒に進める（PC で Apps Script に貼り付け → `setup` を実行 → デプロイ → 保護者端末 → 子どもの iPhone に URL を 1 回）。ここで初めて実環境の動作を確認できる（未検証項目①）。うまくいかない場合は、症状を HANDOFF.md に書き、担当を「Claude」にして push すれば V17 が 1 時間以内に受け取る
+  3. 次段の方針決め（任意）：シートから端末へ履歴を戻す「復元」機能を作るかどうか。作る場合は新しい作業ブランチ（`relay/` で始まる）と HANDOFF.md を作り、担当を「Claude」にして push する
+- **Claude へ戻す方法**：HANDOFF.md の担当を「Claude」で始まる文言にして `relay/`・`codex/` ブランチへ push → V17（毎時 7 分・クラウド・PC 不要）が自動で着手。push 直後の即時起動は study-agent では未達のため、最大 約1時間待ち
+- **Codex に頼む方法**：PR に `@codex review`（レビュー）または `@codex` 付きの依頼コメント
+
 ## 残作業
 - [Codex] 再レビュー済み（`a206be7`、指摘なし）。自動修正は残り 1 回（未使用）
+- [ChatGPT] 上記「ChatGPT への引き継ぎ」
 - [OWNER] 下記「OWNER にお願いする操作」
 - [任意・次段] シートから端末へ履歴を戻す「復元」機能（iOS が記録を消した場合の保険）
 
