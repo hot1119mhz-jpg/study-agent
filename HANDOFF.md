@@ -1,6 +1,6 @@
 # HANDOFF — v0.5 sync recovery
 
-**現在の担当: Codex（レビュー待ち）**
+**現在の担当: OWNER（マージ判断待ち）**
 
 ## 交代の記録
 | 日時（JST） | 担当 | 内容 |
@@ -9,7 +9,9 @@
 | 2026-12-18 21:55 | Claude | 着手（RELAY_STOP なしを確認。Claude Code デスクトップ版・OWNER の PC で手動起動） |
 | 2026-12-18 22:06 | Claude → Codex | 実装・模擬検証完了。レビュー依頼（`0b29a76`） |
 | 2026-12-18 22:08 | Codex | レビュー：指摘 2 件（P1・P2） |
-| 2026-12-18 23:00 頃 | Codex → Claude → Codex | OWNER の指示で Claude が指摘 2 件を修正（relay-fix 1/2）。再レビュー依頼 |
+| 2026-12-18 22:56 | Codex → Claude → Codex | OWNER の指示で Claude が指摘 2 件を修正（relay-fix 1/2、`a206be7`）。再レビュー依頼 |
+| 2026-12-18 22:58 | Codex | 再レビュー（`a206be7`）：指摘なし・👍 |
+| 2026-12-18 23:05 頃 | Codex → OWNER | Claude・Codex とも未解決の指摘なし。OWNER の指示で担当を OWNER（マージ判断待ち）に変更 |
 
 ## 状態
 - 基点: `f8bfe65` → 実装: `d492136` → HANDOFF: `0b29a76` → 修正: このファイルと同じコミット（`[AI-CLAUDE-01] [relay-fix]`、自動修正 1/2 回目）
@@ -40,7 +42,7 @@
 - **未検証**：①実際の Google Apps Script・スプレッドシート上での動作（模擬のみ。`setup()`・`openById()` も実環境では未実行）②iPhone 実機 ③Service Worker（内蔵ブラウザが SW 登録を拒否するため確認不能）
 
 ## 残作業
-- [Codex] 再レビュー（P1・P2 の修正確認）。自動修正は残り 1 回
+- [Codex] 再レビュー済み（`a206be7`、指摘なし）。自動修正は残り 1 回（未使用）
 - [OWNER] 下記「OWNER にお願いする操作」
 - [任意・次段] シートから端末へ履歴を戻す「復元」機能（iOS が記録を消した場合の保険）
 
