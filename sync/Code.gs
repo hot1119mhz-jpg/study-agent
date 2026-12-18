@@ -22,6 +22,28 @@ var SA_LOG = 'log';
 var SA_STATE = 'state';
 var SA_HEADER = ['ts', 'day', 'id', 'unit', 'correct', 'ms', 'chosen', 'mode'];
 var SA_CHUNK = 40000;           // セル 1 つの上限（50,000 文字）より小さく分ける
+var SA_PROP_ID = 'SA_SHEET_ID'; // スクリプト プロパティに保存するスプレッドシート ID
+var SA_NOT_SET_UP = 'セットアップ未実行（SETUP.md の「setup を実行」）';
+
+/**
+ * 最初に 1 回だけ、Apps Script のエディタで実行する（SETUP.md 手順 1-4）。
+ * ウェブアプリとして動くときは getActiveSpreadsheet() が使えないため（Google の公式説明）、
+ * ここで親スプレッドシートの ID を保存し、doGet / doPost は ID で開く。
+ */
+function setup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('スプレッドシートの「拡張機能 → Apps Script」から開いたエディタで実行してください');
+  PropertiesService.getScriptProperties().setProperty(SA_PROP_ID, ss.getId());
+  saLogSheet_(ss);
+  Logger.log('設定完了：このスプレッドシートに記録します');
+  return ss.getId();
+}
+
+/** ウェブアプリ実行中に使うスプレッドシート。未設定なら null */
+function saSpreadsheet_() {
+  var id = PropertiesService.getScriptProperties().getProperty(SA_PROP_ID);
+  return id ? SpreadsheetApp.openById(id) : null;
+}
 
 function doPost(e) {
   return saJson_(saHandlePost_(e && e.postData ? e.postData.contents : ''));
@@ -44,7 +66,8 @@ function saHandlePost_(text) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return { ok: false, error: 'busy' };
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var ss = saSpreadsheet_();
+    if (!ss) return { ok: false, error: SA_NOT_SET_UP };
     var sheet = saLogSheet_(ss);
     if (body.reset === true) {
       // 退避してから新しいシートを作る（削除しない）
@@ -77,7 +100,8 @@ function saHandlePost_(text) {
 }
 
 function saHandleGet_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = saSpreadsheet_();
+  if (!ss) return { ok: false, error: SA_NOT_SET_UP };
   var meta = saReadState_(ss);
   var sheet = ss.getSheetByName(SA_LOG);
   var log = [];

@@ -7,10 +7,12 @@
 |---|---|---|
 | 2026-12-18 11:50 | ChatGPT → Claude | 引き継ぎ作成（`f8bfe65`） |
 | 2026-12-18 21:55 | Claude | 着手（RELAY_STOP なしを確認。Claude Code デスクトップ版・OWNER の PC で手動起動） |
-| 2026-12-18 22:30 頃 | Claude → Codex | 実装・模擬検証完了。レビュー依頼 |
+| 2026-12-18 22:06 | Claude → Codex | 実装・模擬検証完了。レビュー依頼（`0b29a76`） |
+| 2026-12-18 22:08 | Codex | レビュー：指摘 2 件（P1・P2） |
+| 2026-12-18 23:00 頃 | Codex → Claude → Codex | OWNER の指示で Claude が指摘 2 件を修正（relay-fix 1/2）。再レビュー依頼 |
 
 ## 状態
-- 基点: `f8bfe65` → 実装コミット: `d492136`（このファイルの更新はその次のコミット）
+- 基点: `f8bfe65` → 実装: `d492136` → HANDOFF: `0b29a76` → 修正: このファイルと同じコミット（`[AI-CLAUDE-01] [relay-fix]`、自動修正 1/2 回目）
 - 作業ブランチ: `relay/study-sync-v05`（main・本番・実データ・認証情報には未接触。追加課金なし）
 
 ## 完了済み
@@ -24,38 +26,35 @@
 4. **苦手分野に応じた出題**：追加セットの練習問題を苦手単元から順に、単元を交互に出す（`app.js` buildMission）。通常ミッション（期限到来の復習＋新規）は従来どおり
 5. 保護者画面に「単元別の分析」（この端末／子どもの記録の両方）。`APP_VERSION` 0.5.1、`sw.js` キャッシュ v0.5.1 に `analysis.js` を追加
 6. 既存の学習履歴の保護：同期は端末の学習記録を一切書き換えない（テストで確認）。保存形式・バックアップ形式は変更なし（schema 1 のまま）
+7. **Codex 指摘への修正（relay-fix 1/2）**
+   - P1：ウェブアプリ実行中は `getActiveSpreadsheet()` を使えない（Google 公式ドキュメント「bound scripts」の Special methods で確認）。→ エディタで 1 回実行する `setup()` が記録先の ID をスクリプト プロパティに保存し、`doGet`/`doPost` は `openById()` で開く。未実行なら「セットアップ未実行」で拒否し、何も書かない。`SETUP.md` の手順 4 に追加（既存の承認手順と同じ場所なので、OWNER の作業時間はほぼ同じ）
+   - P2：`tests/test.js` は `127.0.0.1` / `localhost` 以外では、ストレージに一切触れずに停止する（公開サイトや子どもの端末で開いても学習記録を消さない）
 
-## 試験結果（`d492136`）
-- `tests/test.html`：**57/57 合格**（Claude Code 内蔵ブラウザ／Chromium、127.0.0.1）
-  - analysis 単体 19 件、Apps Script（模擬スプレッドシート）20 件、実アプリ（index.html を iframe で起動し fetch を模擬サーバーへ）18 件
-  - 結合で確認：起動時の自動送信、回答後の自動送信、圏外→復帰、保存後の応答喪失→再送で重複なし、連続送信、保護者端末での受信と分析表示、1200件の 500件ずつ分割送信、端末初期化（空の端末から reset）でも共有先の1200件を退避して保持、テストモード中は送らない、追加セットが苦手単元から出る
-- 変異試験：サーバーの重複除去を無効にすると 5 件失敗することを確認（テストが実際に検出できる）
-- 回帰：実アプリのホーム（今日のミッション 5問）と保護者画面がエラーなく表示
+## 試験結果（修正後）
+- `tests/test.html`：**61/61 合格**（Claude Code 内蔵ブラウザ／Chromium、127.0.0.1）
+  - analysis 単体 19 件、Apps Script（模擬）24 件（setup 関連 4 件を追加）、実アプリとの結合 18 件
+  - 模擬環境を実環境に合わせた：ウェブアプリ実行中に `getActiveSpreadsheet()` を呼ぶと例外
+- 変異試験：①サーバーの重複除去を無効にすると失敗（前回）②修正前の `getActiveSpreadsheet()` に戻すと、サーバー試験が例外で失敗（今回。P1 を検出できる）
+- 実行元ガードの確認：ホスト名が 127.0.0.1 / localhost でない環境（about:srcdoc、同じ localStorage）で読み込むと「停止」と表示し、`sa_data_v1`・`sa_sync_cfg_v1` は変化なし
 - 実行方法：`powershell -NoProfile -ExecutionPolicy Bypass -File tests/serve.ps1` → `http://127.0.0.1:8765/tests/test.html`（Node 不要）
-- **未検証**：①実際の Google Apps Script・スプレッドシート上での動作（模擬のみ）②iPhone 実機 ③Service Worker（内蔵ブラウザが SW 登録自体を拒否するため確認不能。変更は ASSETS に1行追加とキャッシュ名のみ）
+- **未検証**：①実際の Google Apps Script・スプレッドシート上での動作（模擬のみ。`setup()`・`openById()` も実環境では未実行）②iPhone 実機 ③Service Worker（内蔵ブラウザが SW 登録を拒否するため確認不能）
 
 ## 残作業
-- [Codex] レビュー（観点：Code.gs の Apps Script 互換性〔V8 ランタイム想定〕、reset 時の退避方針、`orderPractice` の出題方針〔単元交互 vs 最苦手単元に集中〕、テストの不足）。修正は最大2回
+- [Codex] 再レビュー（P1・P2 の修正確認）。自動修正は残り 1 回
 - [OWNER] 下記「OWNER にお願いする操作」
-- [任意・次段] シートから端末へ履歴を戻す「復元」機能（iOS が記録を消した場合の保険。現状はシートに残るが端末へ戻す手段は JSON バックアップのみ）
+- [任意・次段] シートから端末へ履歴を戻す「復元」機能（iOS が記録を消した場合の保険）
 
 ## OWNER にお願いする操作（まとめて1回）
 1. PR #1 のマージ判断（＝本番反映。マージは OWNER のみ）
-2. `sync/SETUP.md` の手順 1〜3（PC で Apps Script をデプロイ → 保護者端末 → 子どもの iPhone に URL を1回貼る）
-3. AI RELAY 改善（下記）の承認可否
+2. `sync/SETUP.md` の手順 1〜3（PC で Apps Script に貼り付け → **setup を実行** → デプロイ → 保護者端末 → 子どもの iPhone に URL を1回貼る）
 
-## AI RELAY：自動起動しなかった原因（調査結果・確認済み）
-1. **study-agent が受け取り役の対象外**：クラウドの定期タスク V15（relay-test のみ）と V16（relay-test・teru-ai）のどちらも、プロンプトにもリポジトリ設定にも study-agent が無い
-2. **起動が毎日1回の予定実行だけ**：V15 は 04:00、V16 は 04:23（JST）。PR コメント（11:52）から次の実行まで約16時間。V16（12/17 作成）はまだ一度も実行されていない
-3. **`@claude` メンションには何も反応しない構成**：study-agent に `.github/workflows`（claude-code-action）もシークレットも無い。Claude の GitHub App による投稿・Codex の bot の投稿も study-agent では過去に一度も無い（App がこのリポジトリに入っているかは、この権限では確認不能）
-
-## AI RELAY：改善案（未実施・OWNER 承認待ち。追加費用0円）
-OWNER の拘束時間を最優先に評価。
-- **A. 受け取り役を study-agent にも広げ、push で即時起動（推奨）**：V16 の対象に study-agent を追加し、GitHub イベント `push`（ブランチ `relay/` で始まる・`HANDOFF.md` が変わったとき）で起動する webhook を付ける。ChatGPT/Codex が HANDOFF.md の担当を「Claude」にして push するだけで Claude が着手。PC の電源 OFF でも動く（クラウド実行）。OWNER の操作 0 回。前提：Claude GitHub App が study-agent に入っていること（入っていなければ GitHub の設定で study-agent を追加：1回・約1分）
-- **B. Claude → Codex も自動化**：Claude が完了時に PR へ `@codex review`（レビュー）を投稿。実装依頼は `@codex` 付きコメントで Codex Cloud が起動する想定だが、study-agent での動作は未検証。今回の `@codex review` の反応で確認する
-- **C. スマホから開始**：(1) GitHub アプリで HANDOFF.md を編集して担当を「Claude」にする → A で自動起動、(2) Claude アプリの「Code」または claude.ai の定期タスク画面で V16 を「今すぐ実行」
-- **D. 利用制限時の安全な交代**：作業の区切りごとに HANDOFF.md を push 済み（今回も実施）。受け取り役の毎日の巡回で「担当: Claude のまま24時間更新なし」を見つけたら、担当は奪わずに OWNER へ通知1回＋PR に状況コメント（AGENTS.md の「無活動だけで担当を奪わない」に合わせる）。OWNER はスマホで担当欄を書き換えるだけ
-- 不採用：GitHub Actions＋claude-code-action（トークンのシークレット登録＝認証情報の操作が必要で、A と重複）
+## AI RELAY（study-agent の受け取り役）
+- 自動起動しなかった原因（確認済み）：V15（relay-test のみ）・V16（relay-test・teru-ai）とも study-agent が対象外で、起動も毎日1回だけ。`@claude` に反応する仕組みも study-agent に無かった
+- 対応（OWNER 承認済み・実施済み）：study-agent 専用の受け取り役 **V17** を新設（V16 は変更なし）
+  - 毎時 7 分に巡回（担当が「Claude」で始まるブランチを処理）。二重起動防止（着手時に担当を「Claude（作業中・開始時刻）」にして push、3 時間更新なしなら再開）。完了時に PR コメントで `@codex review`
+  - 手動実行で、study-agent の取得・RELAY_STOP 確認・担当判定・書き込みなし終了を確認済み
+  - **push での即時起動は未達**：GitHub の push トリガーを付けたが、study-agent への push では起動しない（relay-test への push では V15 が 2 秒で起動するため、study-agent 固有の問題。原因不明）。そのため毎時巡回で代替（最大約1時間待ち、追加費用なし）
+- Claude → Codex：PR コメントの `@codex review` で Codex のレビューが自動で始まることを確認済み
 
 ## 運用制約（変更なし）
 - AI RELAY 共通停止: `hot1119mhz-jpg/relay-test` main の `RELAY_STOP` を開始・担当交代・書き込み・レビュー前に最新確認。存在・確認不能なら停止。

@@ -5,6 +5,16 @@
  */
 (function () {
   'use strict';
+  // 本番データの保護（Codex 指摘 P2）：このテストは localStorage を書き換え・全消去する。
+  // localStorage はオリジン単位なので、学習アプリと同じオリジン（公開サイトや子どもの端末）で開くと記録が消える。
+  // tests/serve.ps1 の 127.0.0.1 / localhost 以外では、ストレージに一切触れずに止まる。
+  if (!/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
+    var s0 = document.getElementById('summary');
+    s0.textContent = '停止：このテストは 127.0.0.1 / localhost 専用です（学習記録を守るため、この場所では実行しません）。';
+    s0.className = 'fail';
+    window.__TEST_DONE = { pass: 0, fail: 0, refused: true };
+    return;
+  }
   var out = document.getElementById('out');
   var results = [];
   function log(ok, name, detail) {
@@ -134,13 +144,33 @@
     }
     return out;
   };
-  function MockSS() { this.sheets = []; }
+  var ssSeq = 0;
+  function MockSS() { this.sheets = []; this.id = 'mock-sheet-' + (++ssSeq); }
+  MockSS.prototype.getId = function () { return this.id; };
   MockSS.prototype.getSheetByName = function (n) { return this.sheets.filter(function (s) { return s.name === n; })[0] || null; };
   MockSS.prototype.insertSheet = function (n) {
     if (this.getSheetByName(n)) throw new Error('同名のシートがあります: ' + n);
     var s = new MockSheet(this, n); this.sheets.push(s); return s;
   };
-  window.SpreadsheetApp = { getActiveSpreadsheet: function () { return SS; } };
+  // 実環境と同じく、ウェブアプリ実行中（EDITOR=false）は getActiveSpreadsheet() を使えない（Codex 指摘 P1）
+  var EDITOR = false, PROPS = {};
+  window.SpreadsheetApp = {
+    getActiveSpreadsheet: function () {
+      if (!EDITOR) throw new Error('模擬：ウェブアプリ実行中は getActiveSpreadsheet() を使えません');
+      return SS;
+    },
+    openById: function (id) { if (SS && SS.getId() === id) return SS; throw new Error('模擬：ID が見つかりません ' + id); }
+  };
+  window.PropertiesService = { getScriptProperties: function () { return {
+    getProperty: function (k) { return Object.prototype.hasOwnProperty.call(PROPS, k) ? PROPS[k] : null; },
+    setProperty: function (k, v) { PROPS[k] = String(v); return this; } }; } };
+  window.Logger = { log: function () {} };
+  /** 新しい模擬スプレッドシートを用意し、エディタから setup() を 1 回実行した状態にする */
+  function newSS() {
+    SS = new MockSS(); PROPS = {};
+    EDITOR = true;
+    try { setup(); } finally { EDITOR = false; }
+  }
   window.LockService = { getScriptLock: function () { return { tryLock: function () { return true; }, releaseLock: function () {} }; } };
   // 秒単位の名前で衝突を起こしやすくするため、常に同じ値を返す
   window.Utilities = { formatDate: function () { return '20261218T000000Z'; } };
@@ -152,7 +182,16 @@
   function body(rows, reset) { return { app: 'STUDY AGENT', v: 1, appVersion: 'test', sentAt: '2026-12-18T00:00:00Z', reset: !!reset, log: rows, state: { progress: {}, days: {}, badges: {}, best: 0, settings: {} } }; }
 
   function testServer() {
-    SS = new MockSS();
+    // setup 前：ウェブアプリからは記録先が分からないので、何も書かずに拒否する
+    SS = new MockSS(); PROPS = {};
+    var g0 = JSON.parse(doGet().getContent()), p0 = post(body(mockLog(1, 1), true));
+    check(g0.ok === false && /セットアップ未実行/.test(g0.error), 'setup 前：GET は「セットアップ未実行」で拒否', JSON.stringify(g0));
+    check(p0.ok === false && /セットアップ未実行/.test(p0.error) && logRows() === 0, 'setup 前：POST も拒否し、何も書き込まない', JSON.stringify(p0));
+    var threw = false; try { setup(); } catch (e) { threw = true; }
+    check(threw && !PROPS.SA_SHEET_ID, 'setup はエディタ以外（ウェブアプリ実行中）では保存しない');
+    EDITOR = true; var savedId; try { savedId = setup(); } finally { EDITOR = false; }
+    check(savedId === SS.getId() && PROPS.SA_SHEET_ID === SS.getId() && SS.getSheetByName('log'), 'setup：記録先の ID を保存し、log シートを作る');
+
     var g = JSON.parse(doGet().getContent());
     check(g.ok === true && g.meta === null && g.log.length === 0, 'GET：まだ記録がなければ meta=null・空の履歴');
     var rows = mockLog(20, 3);
@@ -232,7 +271,7 @@
     localStorage.clear();
     setLS('sa_data_v1', seed);
     setLS('sa_sync_cfg_v1', { role: 'child', url: URL_OK });
-    SS = new MockSS(); FAKE.mode = 'ok'; FAKE.posts = [];
+    newSS(); FAKE.mode = 'ok'; FAKE.posts = [];
     return openApp().then(function (f) {
       A = f; W = f.contentWindow;
       return waitFor(function () { return W.__SA._syncState.acked === 30 && logRows() === 30; }, 8000, '初回送信');
@@ -300,7 +339,7 @@
       localStorage.clear();
       setLS('sa_data_v1', mockData(1200, 5));
       setLS('sa_sync_cfg_v1', { role: 'child', url: URL_OK });
-      SS = new MockSS(); FAKE.posts = [];
+      newSS(); FAKE.posts = [];
       return openApp();
     }).then(function (f) {
       var C = f.contentWindow;
