@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>STUDY AGENT 0.5.1 tests</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 16px; }
+  .pass { color: #176c2e; } .fail { color: #b00020; font-weight: bold; }
+  #summary { font-size: 18px; font-weight: bold; margin: 8px 0; }
+  iframe { width: 360px; height: 200px; border: 1px solid #ccc; margin-right: 8px; }
+</style>
+</head>
+<body>
+<h1>STUDY AGENT 0.5.1 — 模擬データによる検証</h1>
+<p>実データ・実際の接続先は使わない。Apps Script はメモリ上の模擬スプレッドシートで動かす。localStorage はこのテスト用オリジン（127.0.0.1）のもので、終了時に消す。</p>
+<div id="summary">実行中…</div>
+<ol id="out"></ol>
+<div id="frames"></div>
+<script src="../analysis.js"></script>
+<script src="test.js"></script>
+</body>
+</html>
