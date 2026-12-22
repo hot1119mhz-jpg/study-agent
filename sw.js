@@ -5,12 +5,13 @@
  * ファイル構成を変えたときは CACHE のバージョンを上げる。
  */
 var CACHE_PREFIX = 'study-agent-' + encodeURIComponent(self.registration.scope) + '-';
-var CACHE = CACHE_PREFIX + 'v0.5.0';
+var CACHE = CACHE_PREFIX + 'v0.5.1';
 var ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './analysis.js',
   './questions.json',
   './manifest.json',
   './icons/icon-192.png',

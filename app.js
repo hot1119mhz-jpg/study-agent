@@ -5,7 +5,7 @@
   // ---------------------------------------------------------------------------
   // Constants
   // ---------------------------------------------------------------------------
-  var APP_VERSION = '0.5.0';
+  var APP_VERSION = '0.5.1';
   var MASTER_BOX = 2;                   // 箱2以上＝日をあけて2回続けて正解＝「習得」
   var MAX_RECHECK = 2;                  // 0.4: 同日再確認は1ミッション最大2問（空き枠があるときだけ）
   var EXTRA_NEW_PER_DAY = 5;            // 追加セットで先取りできる新規問題の数
@@ -273,8 +273,10 @@
       : newLeftToday(day);
     unseenList().forEach(function (q) { if (left > 0 && items.length < MAX_Q) { push(q, 'new'); left--; } });
     if (mode === 'extra') {
-      pool().filter(function (q) { return data.progress[q.id] && !used[q.id]; })
-        .sort(weakSort)
+      var known = pool().filter(function (q) { return data.progress[q.id] && !used[q.id]; });
+      // 0.5.1: 苦手な単元から順に（単元を交互に）出す。analysis.js が無ければ従来の苦手順
+      var A = window.SAAnalysis;
+      (A ? A.orderPractice(known, data.progress, A.analyze(data.log, QMAP)) : known.sort(weakSort))
         .forEach(function (q) { push(q, 'practice'); });
     }
     return items;
@@ -840,6 +842,9 @@
     var wk = $('pWeak');
     wk.innerHTML = '';
     buildWeak(wk);
+    $('pAnalysisTitle').textContent = '単元別の分析' + own;
+    $('pAnalysis').innerHTML = '';
+    buildAnalysis($('pAnalysis'));
 
     $('chkUnverified').checked = data.settings.allowUnverified;
     $('pTestOff').hidden = testCfg.enabled;
@@ -893,6 +898,43 @@
       tbl.appendChild(tr);
     });
     container.appendChild(tbl);
+  }
+
+  /** 0.5.1: 単元別の正答率・直近の正答率・回答時間・多い誤答。苦手な順に並べる */
+  function fmtSec(ms) { return ms === null ? '－' : (ms / 1000).toFixed(1) + '秒'; }
+  function fmtPct(r) { return r === null ? '－' : Math.round(r * 100) + '%'; }
+  function buildAnalysis(container) {
+    var A = window.SAAnalysis;
+    if (!A) { container.appendChild(el('p', 'small-note', '分析機能を読み込めませんでした。')); return; }
+    var res = A.analyze(data.log, QMAP);
+    if (!res.total.n) { container.appendChild(el('p', 'small-note', 'まだ回答がありません。')); return; }
+    var units = A.weakUnits(res, 3);
+    var tbl = el('table', 'data');
+    var hr = el('tr');
+    ['単元', '回答', '正答率', '直近10問', '時間(中央値)', '20秒以上'].forEach(function (h, i) { hr.appendChild(el('th', i ? 'num' : '', h)); });
+    tbl.appendChild(hr);
+    units.forEach(function (u) {
+      var tr = el('tr');
+      tr.appendChild(el('td', '', u.unit));
+      tr.appendChild(el('td', 'num', String(u.n)));
+      tr.appendChild(el('td', 'num', fmtPct(u.rate)));
+      tr.appendChild(el('td', 'num', fmtPct(u.recentRate)));
+      tr.appendChild(el('td', 'num', fmtSec(u.medianMs)));
+      tr.appendChild(el('td', 'num', fmtPct(u.slowRate)));
+      tbl.appendChild(tr);
+    });
+    container.appendChild(tbl);
+    var top = units.filter(function (u) { return u.n >= 3 && u.wrong > 0; }).slice(0, 2);
+    container.appendChild(el('p', 'small-note', top.length
+      ? '苦手な単元：' + top.map(function (u) { return u.unit; }).join('、') + '。追加セットではこの順に練習問題を出します。'
+      : '苦手と判断できる単元はまだありません（各単元3問以上の回答で判断します）。'));
+    top.forEach(function (u) {
+      u.confusions.forEach(function (c) {
+        var q = QMAP[c.id];
+        container.appendChild(el('div', 'weak-meta', u.unit + '：' +
+          (q ? q.question + ' →「' + q.choices[c.chosen] + '」と答えた' : c.id + ' で選択肢' + c.chosen + 'を選んだ') + '（' + c.count + '回）'));
+      });
+    });
   }
 
   function buildWeak(wk) {
@@ -1155,6 +1197,11 @@
       buildUnits(un);
       body.appendChild(un);
 
+      body.appendChild(el('h3', 'sub-title', '単元別の分析'));
+      var an = el('div');
+      buildAnalysis(an);
+      body.appendChild(an);
+
       body.appendChild(el('h3', 'sub-title', '苦手な問題 上位10件'));
       var wkk = el('div');
       buildWeak(wkk);
@@ -1272,6 +1319,8 @@
     rankInfo: rankInfo, masteredCount: masteredCount, weekStart: weekStart, weekStats: weekStats, rankCount: rankCount,
     _setMissionStart: function (msAgo) { if (mission) mission.startAt = performance.now() - msAgo; },
     _setQuestionStart: function (msAgo) { qTimer.start = performance.now() - msAgo; },
-    _onHide: onHide, _onShow: onShow
+    _onHide: onHide, _onShow: onShow,
+    _pushSync: pushSync, _fetchChild: fetchChild,
+    get _syncState() { return syncState; }, get _childView() { return childView; }, get _childErr() { return childErr; }
   };
 })();
